@@ -11,6 +11,30 @@
       "lang": "en",
       "quality": 1,
       "url": "https://www.federalreserve.gov/feeds/press_all.xml"
+    },
+    {
+      "name": "Kubernetes · ZH",
+      "lang": "zh",
+      "quality": 0.95,
+      "url": "https://kubernetes.io/zh-cn/feed.xml",
+      "publisher": "Kubernetes",
+      "license": "CC BY 4.0"
+    },
+    {
+      "name": "Kubernetes · JA",
+      "lang": "ja",
+      "quality": 0.95,
+      "url": "https://kubernetes.io/ja/feed.xml",
+      "publisher": "Kubernetes",
+      "license": "CC BY 4.0"
+    },
+    {
+      "name": "Kubernetes · EN",
+      "lang": "en",
+      "quality": 0.95,
+      "url": "https://kubernetes.io/feed.xml",
+      "publisher": "Kubernetes",
+      "license": "CC BY 4.0"
     }
   ],
   "limit": 12,
@@ -36,7 +60,7 @@
     ],
     "Enterprise": [
       3,
-      "crm|erp|advertising|広告|广告|クラウド|cloud|半導体|芯片|テック|インターネット"
+      "crm|erp|advertising|広告|广告|クラウド|cloud|半導体|芯片|テック|インターネット|kubernetes|インフラ|基础设施"
     ]
   }
 }

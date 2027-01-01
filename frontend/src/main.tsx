@@ -30,6 +30,7 @@ type Story = {
   id: string;
   category: string;
   company: string;
+  singleSource: boolean;
   lang: string;
   sources: Source[];
   locales: Record<
@@ -92,6 +93,7 @@ function App() {
     [busy, wait] = useState(false);
   const [active, activate] = useState(false),
     [devices, sinks] = useState<MediaDeviceInfo[]>([]);
+  const activation = useRef(0);
   const stopLocal = useRef<(() => void) | null>(null);
   const clip = useRef<HTMLAudioElement | null>(null),
     current = useRef(pos),
@@ -114,7 +116,8 @@ function App() {
     setPref(p);
   }
   function enqueue(args: any) {
-    const req = queue.current.then(() => api("tool", args));
+    const edition = data.current?.day;
+    const req = queue.current.then(() => api("tool", { ...args, edition }));
     queue.current = req.catch(() => {});
     return req;
   }
@@ -129,6 +132,7 @@ function App() {
     window.speechSynthesis?.cancel();
   }
   function pause() {
+    activation.current++;
     cancel();
     if (current.current.state === "playing") {
       savePos({ ...current.current, state: "paused" });
@@ -250,14 +254,7 @@ function App() {
       script = story.locales[l].script;
     const sentence = p.sentence >= script.length ? 0 : p.sentence;
     savePos({ ...p, sentence, state: "playing" });
-    const prefix = sentence
-      ? ""
-      : l === "en"
-        ? "Story " + (p.index + 1) + " of " + all.length + ". "
-        : l === "zh"
-          ? "第" + (p.index + 1) + "条。"
-          : "ニュース" + (p.index + 1) + "。";
-    void narrate(story.id, l, sentence, prefix + script[sentence], () => {
+    void narrate(story.id, l, sentence, script[sentence], () => {
       if (sentence + 1 === script.length && p.index === all.length - 1) {
         void control({ action: "stop" });
         return;
@@ -273,6 +270,7 @@ function App() {
     });
   }
   async function control(args: any, remote = false) {
+    activation.current++;
     const a = args.action;
     if (a === "briefing") return enqueue(args);
     if (a === "detail") {
@@ -289,6 +287,11 @@ function App() {
     if (!remote) voice.current?.cancel();
     stopLocal.current?.();
     if (a === "stop") voice.current?.end();
+    if (a === "pause" || a === "stop")
+      savePos({
+        ...current.current,
+        state: a === "stop" ? "stopped" : "paused",
+      });
     if (["ask", "search"].includes(a)) {
       pause();
       wait(true);
@@ -358,11 +361,23 @@ function App() {
     }
     return result;
   }
-  async function load() {
+  async function load(background = false) {
+    const key = sequence.current;
     try {
       const fresh: Brief = await api("briefing/latest");
+      if (
+        background &&
+        (key !== sequence.current ||
+          current.current.state === "playing" ||
+          (data.current?.generated === fresh.generated &&
+            data.current?.live === fresh.live))
+      )
+        return;
       cancel();
+      answer(undefined);
       data.current = fresh;
+      if (fresh.position.state === "playing")
+        void enqueue({ action: "pause" }).catch(() => {});
       setB(fresh);
       update(fresh.prefs);
       savePos({
@@ -372,7 +387,7 @@ function App() {
       });
       msg("");
     } catch (e) {
-      msg((e as Error).message);
+      if (!background) msg((e as Error).message);
     }
   }
   useEffect(() => {
@@ -391,10 +406,17 @@ function App() {
       pause,
       (args) => control(args, true),
     );
-    const wake = () => {
-      if (data.current) void control({ action: "play" });
+    const wake = async () => {
+      if (!data.current) return;
+      const key = ++activation.current;
+      await load(true);
+      if (key !== activation.current) return;
+      if (data.current.live && sessionStorage.wakeVoice === "yes")
+        void voice.current?.start();
+      void control({ action: "play" });
     };
     const end = () => {
+      activation.current++;
       stopLocal.current?.();
       voice.current?.end();
     };
@@ -407,7 +429,23 @@ function App() {
       end();
     };
     window.addEventListener("pagehide", pageHide);
+    const poll = window.setInterval(async () => {
+      try {
+        const state = await api("health");
+        if (!state.live && data.current?.live) end();
+        if (
+          state.ready &&
+          current.current.state !== "playing" &&
+          (state.latest !== data.current?.generated ||
+            state.live !== data.current?.live)
+        )
+          void load(true);
+      } catch {
+        /* the currently open briefing is still usable */
+      }
+    }, 30000);
     return () => {
+      clearInterval(poll);
       window.removeEventListener("pagehide", pageHide);
       window.removeEventListener("daywave-end", end);
       window.removeEventListener("daywave-wake", wake);
@@ -442,7 +480,11 @@ function App() {
           <div className="spacer" />
           {b && (
             <span className="tag">
-              {b.mode === "sample" ? "Fictional demo" : "Live news"}
+              {b.mode === "sample"
+                ? "Fictional demo"
+                : b.live
+                  ? "Live news"
+                  : "Saved news"}
             </span>
           )}
           <button
@@ -460,7 +502,7 @@ function App() {
         </header>
         {message && (
           <div role="alert">
-            {message} <button onClick={load}>Retry</button>
+            {message} <button onClick={() => void load()}>Retry</button>
           </div>
         )}
         {!b ? (
@@ -480,7 +522,18 @@ function App() {
                 <button>Pair</button>
               </form>
             ) : message ? (
-              "Check service and refresh."
+              <button
+                onClick={async () => {
+                  try {
+                    await api("refresh", {});
+                    await load();
+                  } catch (e) {
+                    msg(String(e));
+                  }
+                }}
+              >
+                Generate briefing
+              </button>
             ) : (
               "Loading briefing…"
             )}
@@ -592,7 +645,7 @@ function App() {
                     <small>
                       {b.mode === "sample"
                         ? "Sample source"
-                        : s.sources.length === 1
+                        : s.singleSource
                           ? "Single source · unconfirmed"
                           : "Sources"}
                     </small>
@@ -802,6 +855,20 @@ function App() {
                 </>
               ) : (
                 <>
+                  {native() && b?.live && (
+                    <label>
+                      Connect to paid OpenAI voice after local wake
+                      <input
+                        type="checkbox"
+                        defaultChecked={sessionStorage.wakeVoice === "yes"}
+                        onChange={(e) =>
+                          (sessionStorage.wakeVoice = e.target.checked
+                            ? "yes"
+                            : "no")
+                        }
+                      />
+                    </label>
+                  )}
                   <label>
                     Reading speed · {pref.speed}×
                     <input

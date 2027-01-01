@@ -66,9 +66,15 @@ def fetch(url):
             )
             response = conn.getresponse()
             if response.status == 200:
-                data = response.read(3000001)
-                if len(data) > 3000000:
+                if response.length and response.length > 3_000_000:
                     raise ValueError()
+                deadline = time.monotonic() + 45
+                raw = bytearray()
+                while chunk := response.read1(65536):
+                    raw.extend(chunk)
+                    if len(raw) > 3_000_000 or time.monotonic() > deadline:
+                        raise ValueError()
+                data = bytes(raw)
                 fromstring(data, forbid_dtd=True)
                 return data
             if response.status != 429 and response.status < 500:
@@ -110,6 +116,9 @@ def collect(f, day):
             yield dict(
                 url=canonical(e.link),
                 name=f["name"],
+                publisher=f.get("publisher", f["name"]),
+                license=f.get("license"),
+                author=clean(e.get("author", ""), 120),
                 lang=f["lang"],
                 headline=clean(e.title, 200),
                 excerpt=clean(e.get("summary", ""), 600),

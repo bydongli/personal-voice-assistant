@@ -44,10 +44,10 @@ def reserve(kind):
 
 
 class Copy(BaseModel):
-    headline: str
-    summary: str
-    analysis: str
-    caveat: str
+    headline: str = Field(min_length=1, max_length=220)
+    summary: str = Field(min_length=1, max_length=1800)
+    analysis: str = Field(min_length=1, max_length=1000)
+    caveat: str = Field(max_length=600)
 
 
 class Event(BaseModel):

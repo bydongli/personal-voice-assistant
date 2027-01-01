@@ -82,7 +82,8 @@ def live(day, cfg, health):
             + e.impact * w["impact"]
             + e.novelty * w["novelty"]
             + first["quality"] * w["quality"]
-            + min(3, len(set(a["name"] for a in group)) - 1) * w["support"]
+            + min(3, len(set(a.get("publisher", a["name"]) for a in group)) - 1)
+            * w["support"]
         )
         stories.append(
             dict(
@@ -126,7 +127,10 @@ def generate(day, refresh=False):
                 stories = live(day, cfg, health)
             else:
                 raise RuntimeError()
-            for story in stories:
+            for position, story in enumerate(stories):
+                story["singleSource"] = (
+                    len({a.get("publisher", a["name"]) for a in story["sources"]}) == 1
+                )
                 story["id"] = uid(
                     day + (story["sources"][0]["url"] or story["company"])
                 )
@@ -136,13 +140,41 @@ def generate(day, refresh=False):
                         "zh": "为什么重要。",
                         "ja": "重要な理由。",
                     }[lang]
+                    opening = ""
+                    if not position:
+                        opening = (
+                            {
+                                "en": "Welcome to the fictional sample briefing. ",
+                                "ja": "架空のニュースのデモです。",
+                                "zh": "以下是虚构的新闻演示。",
+                            }
+                            if mode == "sample"
+                            else {
+                                "en": "Here is your daily briefing. ",
+                                "zh": "欢迎收听每日简报。",
+                                "ja": "今日のニュースをお届けします。",
+                            }
+                        )[lang]
+                    transition = {
+                        "en": f"Story {position + 1} of {len(stories)}. ",
+                        "zh": f"第{position + 1}条。",
+                        "ja": f"ニュース{position + 1}。",
+                    }[lang]
                     v["script"] = [
-                        v["headline"],
+                        opening + transition + v["headline"],
                         *filter(
                             None, re.split(r"(?<=[。！？])|(?<=[.!?]) +", v["summary"])
                         ),
                         label + v["analysis"],
                     ]
+                    if mode == "live" and story["singleSource"]:
+                        v["script"].append(
+                            {
+                                "en": "This item relies on a single publisher.",
+                                "zh": "本条新闻只有一个来源。",
+                                "ja": "情報源は一つだけです。",
+                            }[lang]
+                        )
                     if v["caveat"]:
                         v["script"].append(v["caveat"])
             result = dict(

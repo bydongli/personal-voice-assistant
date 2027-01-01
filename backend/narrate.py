@@ -1,6 +1,7 @@
 """Pre-render the current edition with an isolated, offline Apple Silicon worker."""
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
@@ -15,6 +16,12 @@ def clip(story, lang, index):
 
 
 def render(languages, preview):
+    with (root() / "audio.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _render(languages, preview)
+
+
+def _render(languages, preview):
     b = briefing()
     if not b:
         raise RuntimeError("Generate a briefing first")

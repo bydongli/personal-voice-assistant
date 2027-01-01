@@ -147,3 +147,27 @@ test("expired credential reconnects once, handles malformed event, releases micr
   await page.getByText("End voice").click();
   expect(await page.evaluate(() => (window as any).stops)).toBe(2);
 });
+test("a late wake response cannot restart a stopped session", async ({
+  page,
+}) => {
+  await expect(page.locator("h2")).toBeVisible();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/briefing/latest", async (r) => {
+    await gate;
+    await r.continue();
+  });
+  const request = page.waitForRequest("**/api/v1/briefing/latest");
+  await page.evaluate(() => window.dispatchEvent(new Event("daywave-wake")));
+  await request;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("daywave-pause"));
+    window.dispatchEvent(new Event("daywave-end"));
+  });
+  const response = page.waitForResponse("**/api/v1/briefing/latest");
+  release();
+  await response;
+  await expect(page.getByLabel("Play", { exact: true })).toBeVisible();
+});

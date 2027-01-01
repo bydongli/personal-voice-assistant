@@ -14,6 +14,7 @@ from . import db, news, providers, tools
 
 
 def scheduler(stop):
+    last_audio = None
     while not stop.is_set():
         try:
             news.catchup()
@@ -23,6 +24,19 @@ def scheduler(stop):
             )
             stop.wait(900)
         else:
+            languages = os.getenv("VOX_LANGUAGES", "").split()
+            if languages and not stop.is_set():
+                from .narrate import render
+
+                edition = db.briefing()
+                if edition and edition["generated"] != last_audio:
+                    last_audio = edition["generated"]
+                    try:
+                        render(languages, False)
+                    except Exception:
+                        logging.warning(
+                            "Local audio unavailable. Falling back to device speech."
+                        )
             stop.wait(30)
 
 
@@ -90,6 +104,9 @@ async def protect(request: Request, call_next):
 @app.get("/api/v1/health")
 def health():
     with db.db() as c:
+        latest = c.execute(
+            "select generated from briefings order by day desc limit 1"
+        ).fetchone()
         jobs = [
             dict(r) for r in c.execute("select * from jobs order by id desc limit 5")
         ]
@@ -101,7 +118,8 @@ def health():
             )
         ]
     return dict(
-        ready=bool(db.briefing()),
+        ready=bool(latest),
+        latest=latest[0] if latest else None,
         audio=(db.root() / "audio").is_dir(),
         live=providers.enabled(),
         jobs=jobs,
@@ -173,6 +191,7 @@ def session():
     try:
         model = providers.reserve("voice")
         schema = tools.Command.model_json_schema()
+        schema["properties"].pop("edition")
         schema["properties"]["action"]["enum"].remove("checkpoint")
         result = providers.client().realtime.client_secrets.create(
             expires_after={"anchor": "created_at", "seconds": 30},

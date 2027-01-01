@@ -21,6 +21,7 @@ class Preferences(Strict):
 
 
 class Command(Strict):
+    edition: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     action: Literal[
         "play",
         "pause",
@@ -78,9 +79,11 @@ def parse(text):
 
 
 def dispatch(cmd):
-    b = db.briefing()
+    b = db.briefing(cmd.edition)
     a = cmd.action
     if a == "search" and not cmd.text.strip():
+        raise ValueError()
+    if a in ("ask", "detail") and cmd.language in ("mixed", "original"):
         raise ValueError()
     if a == "select" and cmd.index is None:
         raise ValueError()
@@ -99,7 +102,7 @@ def dispatch(cmd):
             headlines=[s["locales"]["en"]["headline"] for s in b["stories"]],
         )
     if not b or not b["stories"]:
-        if a == "ask" and providers.enabled():
+        if b and a == "ask" and providers.enabled():
             return dict(answer=providers.answer(cmd.text, []))
         raise ValueError()
     p = checkpoint(b)
@@ -121,7 +124,11 @@ def dispatch(cmd):
                     and re.search("switch|change|speak|切换|変更", cmd.text, re.I)
                 ):
                     a = "language"
-        if re.search("volume|音量", cmd.text, re.I):
+        if re.search(
+            r"(?:volume.*(?:up|down)|(?:raise|lower|increase|decrease).*volume|音量.*[上下大小])",
+            cmd.text,
+            re.I,
+        ):
             a = "volume"
             cmd.volume = max(
                 0,
@@ -167,11 +174,22 @@ def dispatch(cmd):
             else "en"
         )
         v = s["locales"][lang]
+        rest = bool(re.search(r"\brest\b|剩下|其余|残り", cmd.text, re.I))
+        cited = stories[i:] if rest else [s]
+        sources = [source for story in cited for source in story["sources"]]
         if b["mode"] == "live" and providers.enabled():
-            answer = providers.answer(
-                cmd.text, stories[i:] if "rest" in cmd.text.lower() else s
-            )
-        elif "rest" in cmd.text.lower():
+            try:
+                answer = providers.answer(cmd.text, cited)
+            except Exception:
+                message = {
+                    "en": "Live answer unavailable. Saved summary: ",
+                    "zh": "暂时无法实时回答。已保存的摘要：",
+                    "ja": "現在は回答できません。保存済みの要約：",
+                }[lang]
+                answer = message + " ".join(
+                    item["locales"][lang]["summary"] for item in cited
+                )
+        elif rest:
             answer = " ".join(x["locales"][lang]["summary"] for x in stories[i:])
         elif re.search(
             "why|为什么|なぜ|重要|detail|详细|詳しく|summary|summar|概要|总结",
@@ -185,7 +203,7 @@ def dispatch(cmd):
                 "zh": "证据不足。已保存的摘要：",
                 "ja": "根拠が不足しています。保存済みの要約：",
             }[lang] + v["summary"]
-        return dict(answer=answer, sources=s["sources"], language=lang, prefs=settings)
+        return dict(answer=answer, sources=sources, language=lang, prefs=settings)
     if a in ("next", "previous"):
         i = max(0, min(len(stories) - 1, i + (1 if a == "next" else -1)))
     state = p["state"]
@@ -195,6 +213,10 @@ def dispatch(cmd):
         state = "paused"
     if a == "stop":
         state = "stopped"
+    if a == "checkpoint" and cmd.sentence >= max(
+        len(copy["script"]) for copy in stories[i]["locales"].values()
+    ):
+        raise ValueError()
     sentence = (
         cmd.sentence
         if a == "checkpoint"

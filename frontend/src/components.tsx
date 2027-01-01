@@ -1,6 +1,12 @@
 import { ArrowUpRight } from "lucide-react";
 import { memo } from "react";
-export type Source = { name: string; url?: string; published?: string };
+export type Source = {
+  author?: string;
+  license?: string;
+  name: string;
+  url?: string;
+  published?: string;
+};
 function Wave() {
   return (
     <svg
@@ -57,7 +63,16 @@ export function Sources({ items }: { items: Source[] }) {
           ) : (
             s.name
           )}{" "}
-          {s.published?.slice(0, 10)}
+          {s.published?.slice(0, 10)} {s.author}
+          {s.license === "CC BY 4.0" && (
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Adapted · CC BY 4.0
+            </a>
+          )}
         </span>
       ))}
     </div>

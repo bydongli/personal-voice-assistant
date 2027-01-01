@@ -196,6 +196,7 @@ export class Voice {
         }
       };
       await pc.setLocalDescription(await pc.createOffer());
+      if (key !== this.epoch) return;
       const { value, seconds } = await api("session", {});
       if (key !== this.epoch) return;
       if (typeof value !== "string" || !value || !Number.isFinite(seconds))

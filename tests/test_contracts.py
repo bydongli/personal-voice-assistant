@@ -148,3 +148,118 @@ def test_drop_unsupported_figures():
         indices=[0], company="demo", impact=1, novelty=1, en=copy, zh=copy, ja=copy
     )
     assert not list(providers.checked([e], [{"headline": "Test", "excerpt": "2"}]))
+
+
+def test_overnight_rollover(client):
+    older = db.briefing()
+    tomorrow = (
+        news.date.fromisoformat(older["day"]) + news.timedelta(days=1)
+    ).isoformat()
+    news.generate(tomorrow)
+    out = client.post("tool", json={"edition": older["day"], "action": "next"}).json()
+    assert out["position"]["id"] == older["stories"][1]["id"]
+    assert client.get("briefing/latest").json()["position"]["index"] == 0
+    assert client.get("briefing/" + older["day"]).json()["position"]["index"] == 1
+
+
+def test_followup_cites_full_selection(client):
+    out = client.post(
+        "tool", json={"action": "ask", "text": "Summarize the rest in Chinese"}
+    ).json()
+    assert len(out["sources"]) == 4
+    out = client.post(
+        "tool", json={"action": "ask", "text": "What was their payment volume?"}
+    ).json()
+    assert "Insufficient" in out["answer"]
+    assert (
+        client.post("tool", json={"action": "checkpoint", "sentence": 100}).status_code
+        == 422
+    )
+
+
+def test_openai_sdk_offline_transport(client, monkeypatch):
+    """Exercise installed SDK serialization and parsing without a network socket."""
+    import json
+
+    import httpx2
+    from openai import OpenAI
+
+    for key in [
+        "LIVE",
+        "VOICE_USD",
+        "NEWS_USD",
+        "TEXT_USD",
+        "SEARCH",
+        "SEARCH_LIMIT",
+        "SEARCH_USD",
+    ]:
+        monkeypatch.setenv(key, "1")
+    for key in ["DAILY_USD", "MONTHLY_USD"]:
+        monkeypatch.setenv(key, "10")
+    paths = []
+
+    def reply(request):
+        paths.append(request.url.path)
+        body = json.loads(request.content)
+        if request.url.path == "/v1/realtime/client_secrets":
+            assert body["session"]["tools"][0]["name"] == "assistant"
+            return httpx2.Response(
+                200,
+                json={
+                    "expires_at": 9999999999,
+                    "session": {"type": "realtime"},
+                    "value": "demo-only",
+                },
+            )
+        assert request.url.path == "/v1/responses"
+        assert not body["store"]
+        annotations = []
+        text = "Stored evidence"
+        if body.get("text"):
+            assert body["text"]["format"]["type"] == "json_schema"
+            text = '{"stories":[]}'
+        if body.get("tools"):
+            assert body["tools"] == [{"type": "web_search"}]
+            annotations = [
+                dict(
+                    type="url_citation",
+                    url="https://example.org/news",
+                    title="Example",
+                    start_index=0,
+                    end_index=5,
+                )
+            ]
+        part = dict(type="output_text", text=text, annotations=annotations)
+        return httpx2.Response(
+            200,
+            json=dict(
+                id="resp_test",
+                object="response",
+                status="completed",
+                output=[
+                    dict(
+                        type="message",
+                        role="assistant",
+                        status="completed",
+                        id="msg_test",
+                        content=[part],
+                    )
+                ],
+            ),
+        )
+
+    with httpx2.Client(transport=httpx2.MockTransport(reply)) as transport:
+        sdk = OpenAI(
+            api_key="offline",
+            base_url="https://example.invalid/v1",
+            http_client=transport,
+            max_retries=0,
+        )
+        monkeypatch.setattr(providers, "client", lambda: sdk)
+        assert client.post("session", json={}).json()["value"] == "demo-only"
+        assert not providers.analyze([{"headline": "Test", "excerpt": "Sample"}], 80)
+        assert providers.answer("Why?", {}) == "Stored evidence"
+        assert providers.search("news")["sources"][0]["name"] == "Example"
+        with pytest.raises(RuntimeError):
+            providers.search("news")
+    assert len(paths) == 4

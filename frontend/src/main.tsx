@@ -440,10 +440,13 @@ function App() {
     const wake = () => {
       if (data.current) void control({ action: "play" });
     };
+    const end = () => voice.current?.end();
+    window.addEventListener("daywave-end", end);
     window.addEventListener("daywave-wake", wake);
     window.addEventListener("daywave-pause", pause);
     window.speechSynthesis?.getVoices();
     return () => {
+      window.removeEventListener("daywave-end", end);
       window.removeEventListener("daywave-wake", wake);
       window.removeEventListener("daywave-pause", pause);
       voice.current?.end();

@@ -1,10 +1,23 @@
 import { test, expect } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      value: class {
+        constructor(public text: string) {}
+      },
+    });
     Object.defineProperty(window, "speechSynthesis", {
-      value: { getVoices: () => [], cancel: () => {}, speak: () => {} },
+      value: {
+        getVoices: () =>
+          ["en", "zh", "ja"].map((lang) => ({ lang, localService: true })),
+        cancel: () => {},
+        speak: (u: any) => {
+          (window as any).latest = u;
+        },
+      },
     });
   });
+  await page.request.delete("/api/v1/history");
   await page.goto("/");
 });
 test("tablet dashboard, multilingual controls and restart", async ({
@@ -48,4 +61,89 @@ test("mobile layout and settings", async ({ page }) => {
   await page.getByLabel("Settings", { exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Offline fixtures");
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375);
+});
+test("native activation pauses and resumes the current sentence", async ({
+  page,
+}) => {
+  await expect(page.locator("h2")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("daywave-wake")));
+  await expect(page.getByLabel("Pause", { exact: true })).toBeVisible();
+  await page.evaluate(() => (window as any).latest.onend());
+  const sentence = await page.evaluate(() => (window as any).latest.text);
+  expect(sentence).toContain("test lab");
+  await page.evaluate(() => window.dispatchEvent(new Event("daywave-pause")));
+  await page.getByLabel("Play", { exact: true }).click();
+  await expect(page.getByLabel("Pause", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).latest.text)).toBe(sentence);
+});
+test("expired credential reconnects once, handles malformed event, releases microphone", async ({
+  page,
+}) => {
+  let boots = 0;
+  await page.route("**/api/v1/briefing/latest", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({
+      response: res,
+      json: { ...(await res.json()), live: true },
+    });
+  });
+  await page.route("**/api/v1/session", (r) =>
+    r.fulfill({ json: { value: "fake-" + ++boots, seconds: 30 } }),
+  );
+  await page.route("https://api.openai.com/**", (r) =>
+    r.fulfill({
+      status: boots === 1 ? 401 : 200,
+      body: "fake",
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "*",
+      },
+    }),
+  );
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.stops = 0;
+    const tracks = [
+      {
+        stop() {
+          w.stops++;
+        },
+        enabled: true,
+      },
+    ];
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => ({
+          getTracks: () => tracks,
+          getAudioTracks: () => tracks,
+        }),
+      },
+    });
+    w.RTCPeerConnection = class {
+      localDescription = { sdp: "fake" };
+      addTrack() {}
+      close() {}
+      createOffer() {}
+      setLocalDescription() {}
+      createDataChannel() {
+        return (w.channel = { readyState: "open", close() {}, send() {} });
+      }
+      setRemoteDescription() {
+        w.channel.onopen();
+      }
+    };
+  });
+  await page.reload();
+  await page.getByText("Start voice").click();
+  await page.getByText("Allow and connect").click();
+  await expect(page.getByRole("status")).toContainText("Listening", {
+    timeout: 10000,
+  });
+  expect(boots).toBe(2);
+  await page.evaluate(() => (window as any).channel.onmessage({ data: "bad" }));
+  await expect(page.getByRole("status")).toContainText("Invalid");
+  await page.getByText("Mute", { exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Muted");
+  await page.getByText("End voice").click();
+  expect(await page.evaluate(() => (window as any).stops)).toBe(2);
 });

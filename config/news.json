@@ -1,12 +1,42 @@
 {
-  "feeds": [],
+  "feeds": [
+    {
+      "name": "金融庁",
+      "lang": "ja",
+      "quality": 1,
+      "url": "https://www.fsa.go.jp/fsaNewsListAll_rss2.xml"
+    },
+    {
+      "name": "Federal Reserve Board",
+      "lang": "en",
+      "quality": 1,
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml"
+    }
+  ],
   "limit": 12,
   "minutes": 10,
-  "weights": {"impact":2,"novelty":1,"quality":3,"support":2},
+  "weights": {
+    "impact": 2,
+    "novelty": 1,
+    "quality": 3,
+    "support": 2
+  },
   "topics": {
-    "AI infrastructure":[5,"\\bai\\b|生成ai|人工智能|人工知能|llm|gpu|推理|inference|モデル|大模型"],
-    "Payments":[5,"payment|merchant|acquiring|gateway|\\bmor\\b|決済|支付|收单|cashless|キャッシュレス"],
-    "Fintech":[4,"fintech|bnpl|fraud|regulation|金融|欺诈|詐欺|規制|监管|後払い"],
-    "Enterprise":[3,"crm|erp|advertising|広告|广告|クラウド|cloud|半導体|芯片|テック|インターネット"]
+    "AI infrastructure": [
+      5,
+      "\\bai\\b|生成ai|人工智能|人工知能|llm|gpu|推理|inference|モデル|大模型"
+    ],
+    "Payments": [
+      5,
+      "payment|merchant|acquiring|gateway|\\bmor\\b|決済|支付|收单|cashless|キャッシュレス|收單|電子支付|信用卡|無現金"
+    ],
+    "Fintech": [
+      4,
+      "fintech|bnpl|fraud|regulation|金融|欺诈|詐欺|規制|监管|後払い|regulatory|banking|consumer credit|銀行|詐騙|監管|監理|融資"
+    ],
+    "Enterprise": [
+      3,
+      "crm|erp|advertising|広告|广告|クラウド|cloud|半導体|芯片|テック|インターネット"
+    ]
   }
 }

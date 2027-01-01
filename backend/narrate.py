@@ -1,10 +1,11 @@
 """Pre-render the current edition with an isolated, offline Apple Silicon worker."""
 
 import argparse
+import json
 import os
 import subprocess
-import json
-from .db import root, briefing, init
+
+from .db import briefing, init, root
 from .feeds import uid
 
 

@@ -1,9 +1,12 @@
-import json, sys, time
+import json
+import sys
+import time
 from pathlib import Path
+
 import numpy as np
 import soundfile as sf
+from download_model import model, verify
 from mlx_audio.tts import load_model
-from download_model import verify, model
 
 verify(model)
 started = time.monotonic()

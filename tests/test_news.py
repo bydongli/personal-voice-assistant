@@ -1,6 +1,8 @@
 from datetime import datetime
+
 import pytest
-from backend import db, news, providers, feeds
+
+from backend import db, feeds, news, providers
 
 
 @pytest.fixture(autouse=True)
@@ -59,8 +61,8 @@ def test_cluster(monkeypatch):
         if f["name"] == "bad":
             raise ValueError()
         return [
-            dict(headline=h, name=h, lang=l, quality=0.9, url=h, excerpt="AI")
-            for h, l in [("AI lab opens", "en"), ("AI 研究所が開設", "ja")]
+            dict(headline=h, name=h, lang=language, quality=0.9, url=h, excerpt="AI")
+            for h, language in [("AI lab opens", "en"), ("AI 研究所が開設", "ja")]
         ]
 
     monkeypatch.setattr(news, "collect", collect)

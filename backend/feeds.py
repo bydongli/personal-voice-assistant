@@ -1,11 +1,19 @@
-import hashlib, ipaddress, re, socket, ssl, time, unicodedata
+import hashlib
+import ipaddress
+import re
+import socket
+import ssl
+import time
+import unicodedata
 from datetime import datetime, timezone
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from http.client import HTTPSConnection
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import feedparser
 from bs4 import BeautifulSoup
 from defusedxml.ElementTree import fromstring
-import feedparser
-from .db import now, TOKYO
+
+from .db import TOKYO, now
 
 
 def uid(s):
@@ -32,24 +40,22 @@ def canonical(url):
 
 
 def fetch(url):
-    u = urlsplit(canonical(url))
+    canonical(url)
+    u = urlsplit(url)
     addresses = [
         ipaddress.ip_address(a[4][0])
-        for a in socket.getaddrinfo(u.hostname, 443, type=socket.SOCK_STREAM)
-    ]
-    if not addresses or any(
-        not ip.is_global or ip.is_multicast or ip.version != 4
-        for ip in addresses
-        if ip.version == 4
-    ):
-        raise ValueError()
-    ip = next(a for a in addresses if a.version == 4)
-    for attempt in range(3):
-        conn = HTTPSConnection(
-            u.hostname, timeout=8, context=ssl.create_default_context()
+        for a in socket.getaddrinfo(
+            u.hostname, 443, family=socket.AF_INET, type=socket.SOCK_STREAM
         )
+    ]
+    if not addresses or any(not ip.is_global or ip.is_multicast for ip in addresses):
+        raise ValueError()
+    ip = addresses[0]
+    for attempt in range(3):
+        context = ssl.create_default_context()
+        conn = HTTPSConnection(u.hostname, timeout=8, context=context)
         try:
-            conn.sock = conn._context.wrap_socket(
+            conn.sock = context.wrap_socket(
                 socket.create_connection((str(ip), 443), timeout=8),
                 server_hostname=u.hostname,
             )
@@ -60,8 +66,8 @@ def fetch(url):
             )
             response = conn.getresponse()
             if response.status == 200:
-                data = response.read(1000001)
-                if len(data) > 1000000:
+                data = response.read(3000001)
+                if len(data) > 3000000:
                     raise ValueError()
                 fromstring(data, forbid_dtd=True)
                 return data
@@ -89,7 +95,11 @@ def stamp(t):
 
 
 def collect(f, day):
-    feed = feedparser.parse(fetch(f["url"]), resolve_relative_uris=False)
+    from io import BytesIO
+
+    if f["lang"] not in ("zh", "en", "ja"):
+        raise ValueError()
+    feed = feedparser.parse(BytesIO(fetch(f["url"])), resolve_relative_uris=False)
     if not feed.version:
         raise ValueError()
     for e in feed.entries[:100]:
@@ -104,7 +114,7 @@ def collect(f, day):
                 headline=clean(e.title, 200),
                 excerpt=clean(e.get("summary", ""), 600),
                 published=p,
-                updated=stamp(e.get("updated_parsed")),
+                updated=stamp(dict.get(e, "updated_parsed")),
                 retrieved=now().isoformat(),
                 quality=max(0, min(1, float(f["quality"]))),
             )

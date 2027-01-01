@@ -1,7 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
-from backend.app import app
+
 from backend import db, news, providers
+from backend.app import app
 
 
 @pytest.fixture()
@@ -10,17 +11,17 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setenv("LIVE", "0")
     db.init()
     news.generate(db.target())
-    return TestClient(app, base_url="http://testserver/api/v1/")
+    return TestClient(app, base_url="http://127.0.0.1/api/v1/")
 
 
 def test_session(api, monkeypatch):
-    assert api.post("session").status_code == 403
+    assert api.post("session", json={}).status_code == 403
     monkeypatch.setenv("LIVE", "1")
     monkeypatch.setenv("VOICE_USD", "1")
     monkeypatch.setenv("DAILY_USD", "1")
     monkeypatch.setenv("MONTHLY_USD", "1")
     monkeypatch.setattr(providers, "client", lambda: None)
-    assert api.post("session").status_code == 503
+    assert api.post("session", json={}).status_code == 503
     with pytest.raises(RuntimeError):
         providers.reserve("voice")
 

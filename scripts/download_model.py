@@ -1,8 +1,10 @@
 """Download and verify public VoxCPM2 MLX weights. Interrupted chunks are reusable."""
 
+import hashlib
+import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import hashlib, subprocess, shutil
 
 BASE = "https://huggingface.co/mlx-community/VoxCPM2-4bit/resolve/dc9e5c187858da5f4a13dc4c247e297339216381/"
 SIZE = 2297215329
@@ -17,6 +19,7 @@ def download(name, out, *args):
         [
             "curl",
             "-fsSL",
+            "--retry-all-errors",
             "--retry",
             "3",
             "--max-time",
@@ -57,8 +60,10 @@ if __name__ == "__main__":
     if model.exists() and model.stat().st_size == SIZE:
         verify(model)
     else:
-        with ThreadPoolExecutor(12) as workers:
-            chunks = list(workers.map(part, range(0, SIZE, 16000000)))
+        with ThreadPoolExecutor(16) as workers:
+            chunks = list(
+                reversed(list(workers.map(part, reversed(range(0, SIZE, 16000000)))))
+            )
         temp = dest / "model.tmp"
         with temp.open("wb") as out:
             for chunk in chunks:

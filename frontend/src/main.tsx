@@ -19,14 +19,13 @@ import {
   Volume2,
   Headphones,
   X,
-  ArrowUpRight,
   Radio,
   BookOpen,
 } from "lucide-react";
-import { Voice, api } from "./voice";
+import { Voice, api, localCommand } from "./voice";
 import "./style.css";
 
-type Source = { name: string; url?: string; published?: string };
+import { Waveform as Wave, Sources, type Source } from "./components";
 type Story = {
   id: string;
   category: string;
@@ -74,67 +73,6 @@ function language(s: Story, i: number, l: string) {
       ? ["en", "zh", "ja"][i % 3]
       : l;
 }
-function Wave() {
-  return (
-    <svg
-      className="wave"
-      viewBox="0 0 900 240"
-      preserveAspectRatio="none"
-      aria-hidden
-    >
-      <defs>
-        <linearGradient id="flow">
-          <stop stopColor="#716dff" />
-          <stop offset=".45" stopColor="#b09afe" />
-          <stop offset=".75" stopColor="#60e2ff" />
-          <stop offset="1" stopColor="#57c7ff" />
-        </linearGradient>
-      </defs>
-      {Array.from({ length: 45 }, (_, i) => (
-        <path
-          key={i}
-          fill="none"
-          stroke="url(#flow)"
-          opacity={0.26 + i * 0.009}
-          strokeWidth=".9"
-          d={Array.from({ length: 181 }, (_, j) => {
-            const x = j * 5,
-              t = i / 44;
-            return (
-              (j ? "L" : "M") +
-              x +
-              " " +
-              (126 +
-                Math.sin(x / 65 + t * 3) *
-                  Math.exp(-(((x - 660) / 190) ** 2)) *
-                  100 +
-                Math.sin(x / 59 - t * 4) * 34 +
-                t * 42)
-            );
-          }).join(" ")}
-        />
-      ))}
-    </svg>
-  );
-}
-function Sources({ items }: { items: Source[] }) {
-  return (
-    <div className="sources">
-      {items.map((s, i) => (
-        <span key={i}>
-          {s.url?.startsWith("https://") ? (
-            <a target="_blank" rel="noreferrer" href={s.url}>
-              {s.name} <ArrowUpRight size={15} />
-            </a>
-          ) : (
-            s.name
-          )}{" "}
-          {s.published?.slice(0, 10)}
-        </span>
-      ))}
-    </div>
-  );
-}
 const empty = { index: 0, sentence: 0, state: "stopped" };
 function App() {
   const [b, setB] = useState<Brief>(),
@@ -154,6 +92,7 @@ function App() {
     [busy, wait] = useState(false);
   const [active, activate] = useState(false),
     [devices, sinks] = useState<MediaDeviceInfo[]>([]);
+  const stopLocal = useRef<(() => void) | null>(null);
   const clip = useRef<HTMLAudioElement | null>(null),
     current = useRef(pos),
     data = useRef(b),
@@ -284,12 +223,12 @@ function App() {
     )[l];
     const list = speechSynthesis.getVoices();
     const local = list.find((v) => v.localService && v.lang.startsWith(l));
-    if (list.length && !local) {
+    if (!local) {
       pause();
       msg("Install a local " + langs[l] + " voice to play this story.");
       return;
     }
-    if (local) u.voice = local;
+    u.voice = local;
     u.rate = settings.current.speed;
     u.volume = settings.current.volume;
     u.onend = () => {
@@ -335,8 +274,21 @@ function App() {
   }
   async function control(args: any, remote = false) {
     const a = args.action;
-    if (a === "detail" || a === "briefing") return enqueue(args);
+    if (a === "briefing") return enqueue(args);
+    if (a === "detail") {
+      const item = await enqueue(args);
+      answer({
+        answer:
+          item.locales[
+            language(item, current.current.index, settings.current.language)
+          ].summary,
+        sources: item.sources,
+      });
+      return { ...item, mode: data.current?.mode };
+    }
     if (!remote) voice.current?.cancel();
+    stopLocal.current?.();
+    if (a === "stop") voice.current?.end();
     if (["ask", "search"].includes(a)) {
       pause();
       wait(true);
@@ -353,6 +305,7 @@ function App() {
         wait(false);
         return { error: "Unavailable" };
       }
+      if (remote) return { error: "Command unavailable" };
       msg("Offline • local controls only");
       const p = current.current;
       const index = Math.min(
@@ -408,6 +361,7 @@ function App() {
   async function load() {
     try {
       const fresh: Brief = await api("briefing/latest");
+      cancel();
       data.current = fresh;
       setB(fresh);
       update(fresh.prefs);
@@ -432,7 +386,7 @@ function App() {
           t.startsWith("Error")
         )
           activate(false);
-        else if (t === "Connecting") activate(true);
+        else if (t === "Connecting" || t === "Reconnecting") activate(true);
       },
       pause,
       (args) => control(args, true),
@@ -440,12 +394,21 @@ function App() {
     const wake = () => {
       if (data.current) void control({ action: "play" });
     };
-    const end = () => voice.current?.end();
+    const end = () => {
+      stopLocal.current?.();
+      voice.current?.end();
+    };
     window.addEventListener("daywave-end", end);
     window.addEventListener("daywave-wake", wake);
     window.addEventListener("daywave-pause", pause);
     window.speechSynthesis?.getVoices();
+    const pageHide = () => {
+      pause();
+      end();
+    };
+    window.addEventListener("pagehide", pageHide);
     return () => {
+      window.removeEventListener("pagehide", pageHide);
       window.removeEventListener("daywave-end", end);
       window.removeEventListener("daywave-wake", wake);
       window.removeEventListener("daywave-pause", pause);
@@ -681,7 +644,14 @@ function App() {
                         {busy ? "Thinking" : active ? "● " + status : status}
                       </span>
                     </div>
-                    {active ? (
+                    {status === "Listening locally" ? (
+                      <button
+                        className="talk"
+                        onClick={() => stopLocal.current?.()}
+                      >
+                        Stop listening
+                      </button>
+                    ) : active ? (
                       <div className="row">
                         <button
                           onClick={() =>
@@ -786,7 +756,7 @@ function App() {
                   <p>
                     {b?.live
                       ? "Allow your microphone to stream speech to OpenAI until you end the session or the timer expires. API charges apply."
-                      : "Demo mode uses local playback and typed questions. You can test microphone permission locally. No audio is sent or saved."}
+                      : "Try one spoken command with an installed offline language pack. The microphone turns off after your command or 12 seconds. Audio stays on this device."}
                   </p>
                   <button
                     className="talk"
@@ -810,6 +780,25 @@ function App() {
                   >
                     {b?.live ? "Allow and connect" : "Test microphone"}
                   </button>
+                  {!b?.live && (
+                    <button
+                      className="talk"
+                      onClick={() => {
+                        show("");
+                        try {
+                          stopLocal.current = localCommand(
+                            lang,
+                            (text) => void control({ action: "ask", text }),
+                            statusSet,
+                          );
+                        } catch {
+                          statusSet("Local recognition unavailable — use text");
+                        }
+                      }}
+                    >
+                      Speak once · {langs[lang]}
+                    </button>
+                  )}
                 </>
               ) : (
                 <>

@@ -1,9 +1,15 @@
-import logging, os, secrets, threading, time
+import logging
+import os
+import secrets
+import threading
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import date
+
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
+
 from . import db, news, providers, tools
 
 
@@ -15,7 +21,9 @@ def scheduler(stop):
             logging.warning(
                 "Generation unavailable. Check job status and configuration."
             )
-        stop.wait(900)
+            stop.wait(900)
+        else:
+            stop.wait(30)
 
 
 @asynccontextmanager
@@ -37,7 +45,7 @@ lock = threading.Lock()
 async def protect(request: Request, call_next):
     host = request.url.hostname
     lan = os.getenv("LAN_HOST", "")
-    if host not in ("localhost", "127.0.0.1", "testserver", lan) or not host:
+    if host not in ("localhost", "127.0.0.1", lan) or not host:
         return Response(status_code=403)
     if lan and (request.url.scheme != "https" or len(os.getenv("PAIR_TOKEN", "")) < 32):
         return Response(status_code=403)
@@ -57,6 +65,10 @@ async def protect(request: Request, call_next):
         if len(recent) >= 240:
             return Response(status_code=429)
         recent.append(time.monotonic())
+        if request.method == "POST" and not request.headers.get(
+            "content-type", ""
+        ).startswith("application/json"):
+            return Response(status_code=415)
         if request.method == "POST" and (
             not request.headers.get("content-length", "").isdigit()
             or int(request.headers["content-length"]) > 32000
@@ -85,7 +97,7 @@ def health():
             dict(r)
             for r in c.execute(
                 "select model,kind,count(*) calls,sum(estimate) usd from usage where day like ? group by model,kind",
-                (db.target(db.now() + db.timedelta(days=1))[:7] + "%",),
+                (db.now().strftime("%Y-%m") + "%",),
             )
         ]
     return dict(
@@ -163,6 +175,7 @@ def session():
         schema = tools.Command.model_json_schema()
         schema["properties"]["action"]["enum"].remove("checkpoint")
         result = providers.client().realtime.client_secrets.create(
+            expires_after={"anchor": "created_at", "seconds": 30},
             session={
                 "type": "realtime",
                 "model": model,
@@ -185,8 +198,10 @@ def session():
                         parameters=schema,
                     )
                 ],
-            }
+            },
         )
+        if not isinstance(result.value, str) or not result.value:
+            raise ValueError()
         return dict(
             value=result.value,
             seconds=min(900, max(10, int(os.getenv("SESSION_SECONDS", "300")))),
@@ -198,6 +213,7 @@ def session():
 @app.get("/api/v1/audio/{story_id}/{language}/{index}")
 def audio(story_id: str, language: str, index: int):
     from fastapi.responses import FileResponse
+
     from .narrate import clip
 
     item = story(story_id)

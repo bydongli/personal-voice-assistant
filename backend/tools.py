@@ -1,6 +1,9 @@
+import os
 import re
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
+
 from . import db, providers
 
 Language = Literal["en", "zh", "ja", "original", "mixed"]
@@ -44,7 +47,9 @@ class Command(Strict):
 
 
 def prefs():
-    return Preferences(**db.get("prefs", {})).model_dump()
+    return Preferences(
+        **db.get("prefs", {"language": os.getenv("LANGUAGE", "original")})
+    ).model_dump()
 
 
 def checkpoint(b):
@@ -65,7 +70,9 @@ def parse(text):
         "repeat": "repeat|重播|もう一度",
         "play": "play|start|today.s news|今日のニュース|今天的新闻",
     }.items():
-        if re.search(pattern, text, re.I):
+        if re.search(pattern, text, re.I) and not re.match(
+            r"(?i)^(why|what|how|when|who|did|will|为什么|なぜ)", text.strip()
+        ):
             return action
     return "ask"
 
@@ -73,9 +80,19 @@ def parse(text):
 def dispatch(cmd):
     b = db.briefing()
     a = cmd.action
+    if a == "search" and not cmd.text.strip():
+        raise ValueError()
+    if a == "select" and cmd.index is None:
+        raise ValueError()
+    if a == "volume" and cmd.volume is None:
+        raise ValueError()
+    if a == "language" and not cmd.language:
+        raise ValueError()
+    if b and cmd.index is not None and cmd.index >= len(b["stories"]):
+        raise ValueError()
     if a == "search":
         return providers.search(cmd.text)
-    if a == "briefing":
+    if a == "briefing" and b:
         return dict(
             day=b["day"],
             mode=b["mode"],
@@ -120,7 +137,8 @@ def dispatch(cmd):
         settings["volume"] = cmd.volume
     if a == "preference" and cmd.text:
         settings["topic"] = cmd.text
-    db.save("prefs", Preferences(**settings).model_dump())
+    if cmd.language or cmd.volume is not None or a == "preference":
+        db.save("prefs", Preferences(**settings).model_dump())
     stories = b["stories"]
     i = p["index"] if cmd.index is None else cmd.index
     if i >= len(stories):

@@ -1,8 +1,12 @@
 """Provider contracts v1. Reserve an estimated charge before any remote call."""
 
-import json, os, re
+import json
+import os
+import re
+
 from pydantic import BaseModel, Field
-from .db import now, db, root
+
+from .db import db, now, root
 
 
 def enabled():
@@ -147,7 +151,10 @@ def checked(events, articles):
             raise ValueError()
         used.update(ids)
         group = [articles[i] for i in sorted(ids)]
-        nums = lambda s: set(re.findall(r"\d+(?:[.,]\d+)*", s))
+
+        def nums(s):
+            return set(re.findall(r"\d+(?:[.,]\d+)*", s))
+
         evidence = nums(" ".join(a["headline"] + " " + a["excerpt"] for a in group))
         locales = {k: getattr(event, k).model_dump() for k in ("en", "zh", "ja")}
         figures = [nums(" ".join(v.values())) for v in locales.values()]

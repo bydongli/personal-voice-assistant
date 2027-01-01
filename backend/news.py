@@ -1,10 +1,14 @@
-import fcntl, json, re, os
+import fcntl
+import json
+import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
+
 from . import providers
-from .db import root, now, db, briefing, get, due
-from .feeds import uid, collect, unique
+from .db import briefing, db, due, get, now, root
+from .feeds import collect, uid, unique
 
 
 def sample(day):
@@ -52,9 +56,10 @@ def live(day, cfg, health):
     if not futures or all(v == "failed" for v in health.values()):
         raise RuntimeError("No available feeds")
     selected = []
+    favorite = get("prefs", {}).get("topic")
     for a in unique(articles):
         hits = [
-            (w + (3 if topic == get("prefs", {}).get("topic") else 0), topic)
+            (w + (3 if topic == favorite else 0), topic)
             for topic, (w, pattern) in cfg["topics"].items()
             if re.search(pattern, a["headline"] + " " + a["excerpt"], re.I)
         ]
@@ -66,7 +71,7 @@ def live(day, cfg, health):
     if not selected:
         return []
     events = providers.analyze(
-        selected, int(135 * cfg["minutes"] / min(len(selected), cfg["limit"]))
+        selected, min(180, int(135 * cfg["minutes"] / min(len(selected), cfg["limit"])))
     )
     w = cfg["weights"]
     stories = []
@@ -100,7 +105,7 @@ def generate(day, refresh=False):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         cached = briefing(day)
         mode = "live" if os.getenv("LIVE") == "1" else "sample"
-        if cached and not refresh and cached["mode"] == mode:
+        if cached and not refresh and (cached["mode"] == mode or mode == "sample"):
             return cached
         with db() as c:
             c.execute("update jobs set status='interrupted' where status='running'")
@@ -190,12 +195,20 @@ def catchup():
         if latest
         else end
     )
-    for n in range(max(1, (end - start).days + 1)):
-        generate((end - timedelta(days=n)).isoformat())
+    start = min(end, start)
+    for n in range((end - start).days + 1):
+        try:
+            generate((start + timedelta(days=n)).isoformat())
+        except BlockingIOError:
+            return
+        except Exception:
+            if start + timedelta(days=n) == end:
+                raise
 
 
 if __name__ == "__main__":
     import argparse
+
     from .db import init, target
 
     p = argparse.ArgumentParser()

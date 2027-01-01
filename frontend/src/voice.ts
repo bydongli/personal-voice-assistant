@@ -28,29 +28,52 @@ export class Voice {
   private audio = new Audio();
   private timer = 0;
   private retry = 0;
+  private muted = false;
+  private speaking = false;
+  private responding = false;
+  private turn = 0;
   constructor(
     private status: (s: string) => void,
     private interrupt: () => void,
     private run: (args: any) => Promise<any>,
   ) {}
   mute(m: boolean) {
+    if (m && !this.stream) {
+      this.end();
+      return;
+    }
+    this.muted = m;
+    if (m) this.cancel();
     this.stream?.getAudioTracks().forEach((t) => (t.enabled = !m));
     this.audio.muted = m;
     this.status(m ? "Muted" : "Listening");
   }
   cancel() {
+    this.turn++;
     if (this.channel?.readyState === "open") {
-      for (const type of ["response.cancel", "output_audio_buffer.clear"])
-        this.channel.send(JSON.stringify({ type }));
+      if (this.responding)
+        this.channel.send(JSON.stringify({ type: "response.cancel" }));
+      if (this.speaking)
+        this.channel.send(
+          JSON.stringify({ type: "output_audio_buffer.clear" }),
+        );
     }
   }
   end() {
     this.epoch++;
+    this.turn++;
+    this.muted = false;
+    this.speaking = false;
+    this.responding = false;
+    this.audio.muted = false;
     clearTimeout(this.timer);
     clearTimeout(this.retry);
     this.stream?.getTracks().forEach((t) => t.stop());
     this.channel?.close();
     this.pc?.close();
+    this.pc = undefined;
+    this.channel = undefined;
+    this.stream = undefined;
     this.audio.srcObject = null;
     this.status("Disconnected");
   }
@@ -62,13 +85,19 @@ export class Voice {
     const fail = () => {
       if (key !== this.epoch || failed) return;
       failed = true;
+      const muted = this.muted;
       this.end();
-      if (attempt < 2 && (!deadline || deadline > Date.now() + 4000))
+      if (
+        !muted &&
+        attempt < 2 &&
+        (!deadline || deadline > Date.now() + 4000)
+      ) {
+        this.status("Reconnecting");
         this.retry = window.setTimeout(
           () => this.start(attempt + 1, deadline),
           1000 * 2 ** attempt,
         );
-      else this.status("Error — reconnect manually");
+      } else this.status("Error — reconnect manually");
     };
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -83,9 +112,16 @@ export class Voice {
         return;
       }
       this.stream = stream;
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = !this.muted;
+        t.onended = () => {
+          if (key === this.epoch) this.end();
+        };
+      });
       this.timer = window.setTimeout(fail, 35000);
       const pc = (this.pc = new RTCPeerConnection());
       pc.ontrack = (e) => {
+        if (key !== this.epoch) return;
         this.audio.srcObject = e.streams[0];
         this.audio.play().catch(() => this.status("Audio blocked"));
       };
@@ -98,15 +134,22 @@ export class Voice {
         if (["disconnected", "failed"].includes(pc.connectionState)) fail();
       };
       channel.onopen = () => {
-        if (key === this.epoch) this.status("Listening");
+        if (key === this.epoch && !this.muted) this.status("Listening");
       };
       channel.onclose = fail;
       channel.onmessage = async (e) => {
-        if (key !== this.epoch) return;
+        if (key !== this.epoch || this.muted) return;
         try {
           const msg = JSON.parse(e.data);
           switch (msg.type) {
+            case "response.created":
+              this.responding = true;
+              break;
+            case "response.done":
+              this.responding = false;
+              break;
             case "input_audio_buffer.speech_started":
+              this.turn++;
               this.interrupt();
               this.status("Listening");
               break;
@@ -114,9 +157,11 @@ export class Voice {
               this.status("Thinking");
               break;
             case "output_audio_buffer.started":
+              this.speaking = true;
               this.status("Speaking");
               break;
             case "output_audio_buffer.stopped":
+              this.speaking = false;
               this.status("Listening");
               break;
             case "error":
@@ -127,9 +172,12 @@ export class Voice {
               if (msg.name !== "assistant") return;
               const args = JSON.parse(msg.arguments);
               if (args.action === "checkpoint") return;
+              const turn = this.turn;
               const out = await this.run(args).catch(() => ({
                 error: "Unavailable",
               }));
+              if (key !== this.epoch || this.muted || this.turn !== turn)
+                return;
               send({
                 type: "conversation.item.create",
                 item: {
@@ -150,7 +198,8 @@ export class Voice {
       await pc.setLocalDescription(await pc.createOffer());
       const { value, seconds } = await api("session", {});
       if (key !== this.epoch) return;
-      if (!value || !Number.isFinite(seconds)) throw Error();
+      if (typeof value !== "string" || !value || !Number.isFinite(seconds))
+        throw Error();
       deadline = deadline || Date.now() + seconds * 1000;
       const r = await fetch("https://api.openai.com/v1/realtime/calls", {
         method: "POST",
@@ -177,4 +226,44 @@ export class Voice {
       } else fail();
     }
   }
+}
+
+// Never use network-backed browser recognition in demo mode.
+export function localCommand(
+  language: string,
+  accept: (text: string) => void,
+  status: (s: string) => void,
+) {
+  const browser = window as any;
+  const Engine = browser.SpeechRecognition || browser.webkitSpeechRecognition;
+  if (!Engine || !("processLocally" in Engine.prototype))
+    throw Error("Local recognition unavailable — use text");
+  const mic = new Engine();
+  mic.processLocally = true;
+  mic.lang = (
+    { en: "en-US", zh: "zh-CN", ja: "ja-JP" } as Record<string, string>
+  )[language];
+  mic.continuous = false;
+  mic.interimResults = false;
+  let closed = false;
+  const finish = (message: string) => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timeout);
+    mic.abort();
+    status(message);
+  };
+  const timeout = window.setTimeout(() => finish("Listening timed out"), 12000);
+  mic.onresult = (e: any) => {
+    if (closed) return;
+    const text = e.results?.[0]?.[0]?.transcript;
+    finish("Mic off");
+    if (text) accept(text);
+  };
+  mic.onerror = () =>
+    finish("Check permissions and installed offline language packs");
+  mic.onend = () => finish("Mic off");
+  mic.start();
+  status("Listening locally");
+  return () => finish("Mic off");
 }

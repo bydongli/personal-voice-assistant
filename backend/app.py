@@ -69,7 +69,7 @@ async def protect(request: Request, call_next):
             "Cache-Control": "no-store",
             "X-Request-ID": secrets.token_hex(8),
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
+            "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://api.openai.com; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
         }
     )
     return response
@@ -90,6 +90,7 @@ def health():
         ]
     return dict(
         ready=bool(db.briefing()),
+        audio=(db.root() / "audio").is_dir(),
         live=providers.enabled(),
         jobs=jobs,
         usage=usage,
@@ -192,6 +193,21 @@ def session():
         )
     except Exception:
         raise HTTPException(503, "Voice unavailable or budget reached")
+
+
+@app.get("/api/v1/audio/{story_id}/{language}/{index}")
+def audio(story_id: str, language: str, index: int):
+    from fastapi.responses import FileResponse
+    from .narrate import clip
+
+    item = story(story_id)
+    if language in item["locales"] and 0 <= index < len(
+        item["locales"][language]["script"]
+    ):
+        path = clip(item, language, index)
+        if path.exists():
+            return FileResponse(path, media_type="audio/wav")
+    raise HTTPException(404, "No recording")
 
 
 app.mount("/", StaticFiles(directory="frontend/dist", html=True, check_dir=False))

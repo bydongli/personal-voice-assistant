@@ -13,9 +13,9 @@ def reserve(kind):
     if not enabled():
         raise RuntimeError("Live providers disabled")
     model = (
-        os.getenv("VOICE_MODEL", "gpt-realtime-2.1")
+        os.getenv("VOICE_MODEL", "gpt-realtime-2.1-mini")
         if kind == "voice"
-        else os.getenv("TEXT_MODEL", "gpt-4.1-mini")
+        else os.getenv("TEXT_MODEL", "gpt-6-luna")
     )
     cost = float(os.getenv(kind.upper() + "_USD", "0"))
     day = now().date().isoformat()

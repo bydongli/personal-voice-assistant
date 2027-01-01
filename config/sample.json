@@ -1,0 +1,18 @@
+[
+ ["AI infrastructure","Aster Compute","en",
+ ["Aster opens a shared AI lab","Aster Compute opened a test lab where small teams can compare inference costs on shared servers.","Shared access could help teams evaluate hardware before committing to a purchase. Results may differ in production."],
+ ["Aster 开放共享 AI 实验室","Aster Compute 开设测试实验室，小团队可以在共享服务器上比较推理成本。","共享设备有助于团队在采购前评估硬件。生产环境的结果可能不同。"],
+ ["Aster が共同 AI ラボを開設","Aster Compute は小規模チームが共有サーバーで推論コストを比較できる実験室を開設しました。","購入前の機器選びに役立ちそうです。実運用での結果は異なる可能性があります。"]],
+ ["Payments","SoraPay","ja",
+ ["SoraPay trials offline payments","SoraPay began testing offline checkout with a group of rural shops in Japan.","Stores could keep selling during outages. The pilot has yet to show how disputes will be resolved."],
+ ["SoraPay 试点离线支付","SoraPay 开始在日本部分乡村商店测试离线结账。","断网时商户或可继续营业。争议处理方式尚不明确。"],
+ ["SoraPay がオフライン決済を試験導入","SoraPay は日本の地方の一部店舗でオフライン決済の試験を開始しました。","通信障害中も販売を続けられる可能性があります。紛争処理の方法はまだ不明です。"]],
+ ["Fintech","云帆","zh",
+ ["Yunfan rolls out fraud alerts","Yunfan introduced account change alerts for merchants on its settlement platform.","Faster warnings may help prevent payout diversion. False alarm rates remain unknown."],
+ ["云帆推出欺诈预警","云帆在结算平台上为商户推出了收款账户变更提醒。","及时提醒有助于防止款项被转走。误报率仍未知。"],
+ ["雲帆が不正警告を導入","雲帆は精算サービスの加盟店向けに振込口座の変更通知を導入しました。","送金先の不正変更に早く気づけそうです。誤報率は不明です。"]],
+ ["Enterprise","Fieldnote","en",
+ ["Fieldnote adds CRM exports","Fieldnote now lets sales teams export customer records in an open format.","Migrating to a new vendor could take less time. Custom fields still need testing."],
+ ["Fieldnote 支持导出客户数据","Fieldnote 现在允许销售团队使用开放格式导出客户记录。","更换供应商可能更省时。自定义字段仍需测试。"],
+ ["Fieldnote が CRM 出力に対応","Fieldnote は営業チーム向けに顧客情報のオープン形式での出力に対応しました。","サービスの移行時間が短くなる可能性があります。独自項目は検証が必要です。"]]
+]

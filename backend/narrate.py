@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import subprocess
+from pathlib import Path
 
 from .db import briefing, init, root
 from .feeds import uid
@@ -54,6 +55,47 @@ def _render(languages, preview):
             timeout=3600,
             check=True,
         )
+
+
+def system_clip(story, language, index):
+    """Generate a saved script segment with a fixed, installed macOS voice."""
+    import tempfile
+    import wave
+
+    dest = clip(story, language, index)
+    cache = dest.parent / "system"
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / dest.name
+    if path.exists():
+        return path
+    voice = {"ja": "Kyoko", "zh": "Tingting", "en": "Samantha"}[language]
+    text = story["locales"][language]["script"][index]
+    # Disable embedded speech modifiers. Untrusted text is only ever stdin.
+    text = text.replace("[", " ").replace("]", " ")[:2000]
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        out = Path(tmp) / "segment.wav"
+        subprocess.run(
+            [
+                "/usr/bin/say",
+                "-v",
+                voice,
+                "-o",
+                str(out),
+                "--file-format=WAVE",
+                "--data-format=LEI16@22050",
+            ],
+            input=text,
+            text=True,
+            timeout=10,
+            stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+        with wave.open(str(out)) as wav:
+            if not wav.getnframes():
+                raise ValueError("No local voice")
+        out.replace(path)
+    return path
 
 
 if __name__ == "__main__":

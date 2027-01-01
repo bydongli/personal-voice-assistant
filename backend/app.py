@@ -1,6 +1,7 @@
 import logging
 import os
 import secrets
+import sys
 import threading
 import time
 from collections import deque
@@ -53,6 +54,11 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 recent = deque()
 lock = threading.Lock()
+speech_slots = threading.BoundedSemaphore(2)
+
+
+def mac_speech():
+    return sys.platform == "darwin" and os.getenv("MAC_SPEECH", "1") == "1"
 
 
 @app.middleware("http")
@@ -120,7 +126,7 @@ def health():
     return dict(
         ready=bool(latest),
         latest=latest[0] if latest else None,
-        audio=(db.root() / "audio").is_dir(),
+        audio=mac_speech() or (db.root() / "audio").is_dir(),
         live=providers.enabled(),
         jobs=jobs,
         usage=usage,
@@ -233,13 +239,20 @@ def session():
 def audio(story_id: str, language: str, index: int):
     from fastapi.responses import FileResponse
 
-    from .narrate import clip
+    from .narrate import clip, system_clip
 
     item = story(story_id)
     if language in item["locales"] and 0 <= index < len(
         item["locales"][language]["script"]
     ):
         path = clip(item, language, index)
+        if not path.exists() and mac_speech() and speech_slots.acquire(blocking=False):
+            try:
+                path = system_clip(item, language, index)
+            except Exception:
+                raise HTTPException(503, "Local speech unavailable")
+            finally:
+                speech_slots.release()
         if path.exists():
             return FileResponse(path, media_type="audio/wav")
     raise HTTPException(404, "No recording")
